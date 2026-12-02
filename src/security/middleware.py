@@ -142,6 +142,10 @@ def _ip_is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         or ip.is_multicast
         or ip.is_unspecified
         or (isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local)
+        # Anything else not globally routable, e.g. 100.64.0.0/10 (shared
+        # address space), which holds Alibaba Cloud's metadata endpoint
+        # 100.100.100.200 and is neither private nor reserved to ipaddress.
+        or not ip.is_global
     )
 
 
@@ -163,6 +167,14 @@ def _looks_like_encoded_ip(host: str) -> bool:
     return False
 
 
+# ASCII hostname labels only. Non-ASCII hosts are refused rather than IDNA-
+# encoded: getaddrinfo uses IDNA 2003 and httpx uses IDNA 2008, which map some
+# names differently ('faß' -> 'fass' vs 'xn--fa-hia'), so the name checked
+# here would not be the name the fetch connects to. This also refuses
+# percent-escapes, backslashes, and other bytes parsers disagree on.
+_HOSTNAME_RE = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(?:\.(?!-)[a-z0-9-]{1,63}(?<!-))*\.?")
+
+
 def _host_allowed(host: str) -> bool:
     host = host.lower().rstrip(".")
     return any(host == d or host.endswith("." + d) for d in ALLOWED_DOMAINS)
@@ -171,7 +183,7 @@ def _host_allowed(host: str) -> bool:
 def _resolve(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     try:
         infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    except socket.gaierror as exc:
+    except (socket.gaierror, UnicodeError) as exc:
         raise SecurityError(f"DNS resolution failed for '{host}': {exc}") from exc
     addrs = []
     for info in infos:
@@ -187,7 +199,10 @@ def validate_url(url: str, *, resolver=_resolve) -> str:
     DNS-resolution checks that block loopback / RFC1918 / link-local (cloud
     metadata) targets. ``resolver`` is injectable for deterministic tests.
     """
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:  # e.g. unbalanced '[' or NFKC-invalid netloc
+        raise SecurityError(f"malformed URL: {exc}") from exc
     scheme = parts.scheme.lower()
     if scheme not in ALLOWED_SCHEMES:
         raise SecurityError(f"scheme '{scheme or '(none)'}' not allowed")
@@ -207,6 +222,9 @@ def validate_url(url: str, *, resolver=_resolve) -> str:
             raise SecurityError(f"blocked IP literal: {host}")
         # Literal IPs are never on the domain allowlist.
         raise SecurityError(f"host '{host}' not in domain allowlist")
+
+    if not _HOSTNAME_RE.fullmatch(host):
+        raise SecurityError(f"invalid hostname: {host!r}")
 
     # Integer-encoded IPs (decimal/hex/octal) never pass as dotted quads.
     if _looks_like_encoded_ip(host):

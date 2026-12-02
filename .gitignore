@@ -9,3 +9,4 @@ __pycache__/
 
 # Local-only planning notes
 NEXT_STEPS.md
+.hypothesis/

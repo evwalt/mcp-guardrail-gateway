@@ -43,8 +43,20 @@ The controls defend against the realistic bypasses, not just the obvious inputs:
 - **SSRF:** blocks IPv4-mapped IPv6 (`[::ffff:169.254.169.254]`),
   integer-encoded IPs (decimal `2852039166`, hex `0xA9FEA9FE`), userinfo tricks
   (`http://example.com@169.254.169.254/`), and never follows redirects. Hosts
-  are resolved and checked against private/loopback/link-local ranges, not
-  string-matched.
+  are resolved and checked, not string-matched: any address that is not
+  globally routable is rejected, which includes 100.64.0.0/10 (Alibaba Cloud
+  metadata at `100.100.100.200`). Hosts must be ASCII hostname labels, so
+  percent-escapes, backslashes and unicode names (where getaddrinfo's IDNA 2003
+  and httpx's IDNA 2008 can pick different hosts) are refused, and malformed
+  URLs are a block, not an exception.
+- **SSRF property tests:** `tests/test_ssrf_properties.py` uses Hypothesis to
+  generate internal addresses in every encoding (decimal, octal, hex, short
+  form, IPv4-mapped and 6to4 IPv6), userinfo tricks, mixed-case schemes,
+  trailing dots, percent-encoding and unicode hosts. It checks that these are
+  rejected, that allowlisted hosts resolving to public addresses still pass,
+  and that httpx connects to the same host the validator checked. It found the
+  100.64.0.0/10, IDNA and malformed-URL cases above; each has a regression test
+  in `tests/red_team/test_exploits.py`.
 - **JWT:** pins `algorithms=["HS256"]` (rejecting `alg:none` and RS/HS confusion)
   and requires verified `exp` and `sub` claims.
 
@@ -71,7 +83,7 @@ same session is blocked by session binding.
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 python -m src.db.seed          # creates data/customers.db
-pytest -v                      # 56 tests: exploit-succeeds + blocked, per vector
+pytest -v                      # 66 tests: exploit-succeeds + blocked, per vector
 ```
 
 Every vector is proven **twice**: once with `secure_mode=False` asserting the
