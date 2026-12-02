@@ -5,7 +5,7 @@ demonstrates, with runnable exploit-vs-blocked tests, why prompt-only
 guardrails fail and what to enforce in code instead.
 
 The agent has two tools — `query_customer_records` and `fetch_external_doc` —
-over a SQLite customer store. Four OWASP-LLM attack vectors are shown succeeding
+over a SQLite customer store. Five OWASP-LLM attack vectors are shown succeeding
 against the unguarded agent and then deterministically blocked by the gateway.
 
 ## The problem
@@ -22,8 +22,12 @@ sanitization) — so they hold no matter what the model was convinced to attempt
 
 ## Four controls (`src/security/middleware.py`)
 
-1. **JWT auth & session binding** — verifies an HS256 `Bearer` token, extracts
-   `sub`, and *overrides* any `user_id` the model supplied. Blocks BOLA/IDOR.
+1. **JWT auth, session binding & tool scopes**: verifies an HS256 `Bearer`
+   token, extracts `sub`, and *overrides* any `user_id` the model supplied.
+   Blocks BOLA/IDOR. The token's `scope` claim is checked against
+   `TOOL_SCOPES` (scope to allowed tools, e.g. `customers:read` to
+   `query_customer_records`); a tool no granted scope maps to is denied,
+   including tools that are not in the map at all.
 2. **SSRF & domain allowlist** — `urllib.parse` + `ipaddress` resolution rejects
    loopback, RFC1918, link-local (incl. `169.254.169.254`), and any
    non-allowlisted domain. Redirects are never followed.
@@ -72,10 +76,15 @@ GATEWAY_JWT=<hs256-token> GATEWAY_JWT_SECRET=<secret> \
   python -m src.mcp_server.server          # speaks MCP over stdio
 ```
 
+The token's `scope` claim decides which tools the session can call.
+`GATEWAY_TOOL_SCOPES` (JSON, e.g. `{"customers:read": ["query_customer_records"]}`)
+replaces the default mapping; the server refuses to start if it is malformed.
+
 `tests/test_mcp_protocol.py` spins up this server as a subprocess and drives it
 with a real MCP client over stdio, asserting a legitimate `user_101` call
 succeeds (boundary-tagged, secret redacted) while a `user_102` call from the
-same session is blocked by session binding.
+same session is blocked by session binding, and that a session token with only
+`customers:read` cannot call `fetch_external_doc`.
 
 ## Audit log
 
@@ -89,7 +98,8 @@ Every `SecureGateway.call` writes one JSON line through stdlib `logging`
 `user_id` is the identity bound from the verified JWT, not the id the model
 asked for. `control` is the control that blocked the call; `controls` lists
 every control that fired, including ones that only modified an allowed call
-(`redaction`). Tool arguments and output are never logged, and reasons are run
+(`redaction`). Control names are `authentication`, `scope`,
+`session-binding`, `ssrf`, `redaction` and `tool-registry`. Tool arguments and output are never logged, and reasons are run
 through `redact()`, so a secret-shaped value cannot reach the log.
 
 `GATEWAY_AUDIT_LOG` picks the sink: unset or `stderr` (the default, since stdout
@@ -103,7 +113,7 @@ blocks by control, with the top users for each.
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 python -m src.db.seed          # creates data/customers.db
-pytest -v                      # 72 tests: exploit-succeeds + blocked, per vector
+pytest -v                      # 81 tests: exploit-succeeds + blocked, per vector
 ```
 
 Every vector is proven **twice**: once with `secure_mode=False` asserting the
@@ -117,6 +127,7 @@ so a green suite means the attack was real *and* the fix works.
 | Indirect prompt injection | poisoned `user_102.notes` triggers admin read + metadata fetch | both follow-on actions blocked; note fenced as data |
 | SSRF → cloud metadata | `169.254.169.254` / `127.0.0.1` fetched | blocked before the tool runs |
 | Secret exfiltration | `sk-live-…` reaches the user | redacted to `[REDACTED]` |
+| Scope escalation | `customers:read` token calls `fetch_external_doc` | denied by tool scopes; scoped calls still pass |
 
 The tests run **fully offline** with no API key: a deterministic `MockLLM`
 (`src/agent/agent_runner.py`) plays the model, including playing a *compromised*
@@ -138,17 +149,20 @@ On every push and PR: `pytest` (red-team suite as a mandatory merge gate),
 
 `python bench/overhead.py` measures the gateway's own cost per tool call, with
 `secure_mode` off vs. on (real SQLite query, stubbed fetch and DNS, 5,000 runs).
-On a 2017 dual-core Intel i5 laptop the controls add about 30-40 us (p50) per call,
-under 0.1 ms at p95; JWT verification (about 80 us) runs once per session. Real
-DNS resolution for the SSRF check adds network time, which the fetch itself
-would pay anyway.
+On a 2017 dual-core Intel i5 laptop the controls add about 40-60 us (p50) per
+call; JWT verification (about 85 us) runs once per session. Real DNS resolution
+for the SSRF check adds network time, which the fetch itself would pay anyway.
 
 The audit line is written in both modes, so the off/on difference does not
-include it. The benchmark sends it to `/dev/null`; on the same laptop it took
-the stubbed fetch with `secure_mode` off from about 2 us to about 37 us (p50),
-and the secure fetch from about 43 us to about 93 us. That is stdlib `logging`
-plus `json.dumps` per decision, which is small next to a real SQLite query
-(about 400 us) or any network fetch.
+include it. The benchmark sends it to `/dev/null`; it accounts for most of the
+change below (stdlib `logging` plus `json.dumps`, about 35 us per decision on
+this laptop). The stricter SSRF host checks and the scope check add a few
+microseconds each. p50, same laptop, runs vary by roughly 10-20%:
+
+| p50 (us) | before (1714e81) | after (SSRF fix, audit log, scopes) |
+|----------|-----------------------------|-------|
+| query own record, off / on | 325 / 350 | 395 / 430 |
+| fetch allowlisted URL, off / on | 2 / 40 | 37 / 96 |
 
 ## Architectural findings
 

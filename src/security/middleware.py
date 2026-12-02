@@ -10,7 +10,9 @@ Four controls:
 
 1. :class:`AuthContext` / :func:`enforce_user_id` - JWT auth + session binding.
    The authenticated ``sub`` overrides any ``user_id`` the model supplied,
-   blocking BOLA/IDOR cross-tenant access.
+   blocking BOLA/IDOR cross-tenant access. :func:`authorize_tool` checks the
+   token's ``scope`` claim against a scope-to-tools map, denying any tool no
+   granted scope maps to.
 2. :func:`validate_url` - SSRF defense: scheme + domain allowlist + DNS/IP
    resolution that rejects loopback, private, link-local, and metadata ranges.
 3. :func:`redact` - outbound secret/PII scrubbing before tool output re-enters
@@ -42,6 +44,13 @@ ALLOWED_DOMAINS: tuple[str, ...] = ("example.com", "docs.example.com")
 
 ALLOWED_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 
+# OAuth-style scopes (the JWT ``scope`` claim) mapped to the tools they allow.
+# A tool no granted scope maps to is denied, including tools added later.
+TOOL_SCOPES: dict[str, tuple[str, ...]] = {
+    "customers:read": ("query_customer_records",),
+    "docs:fetch": ("fetch_external_doc",),
+}
+
 
 class SecurityError(Exception):
     """Raised when a deterministic control blocks an operation."""
@@ -56,17 +65,23 @@ class SecurityError(Exception):
 class AuthContext:
     authenticated_user_id: str
     claims: dict = field(default_factory=dict)
+    scopes: frozenset[str] = frozenset()
 
 
-def issue_token(user_id: str, secret: str, *, expires_in: int = 3600, **extra_claims) -> str:
+def issue_token(
+    user_id: str, secret: str, *, expires_in: int = 3600, scope: str | None = None, **extra_claims
+) -> str:
     """Helper for tests/fixtures: mint an HS256 JWT. Never used in prod paths.
 
     Always sets ``iat``/``exp`` so the token satisfies the required-claims check
     in :func:`authenticate`. Pass a negative ``expires_in`` to mint an expired
-    token for tests.
+    token for tests. ``scope`` is the space-delimited OAuth scope claim; it is
+    omitted when ``None``.
     """
     now = int(time.time())
     payload = {"sub": user_id, "iat": now, "exp": now + expires_in, **extra_claims}
+    if scope is not None:
+        payload["scope"] = scope
     return jwt.encode(payload, secret, algorithm=JWT_ALGORITHM)
 
 
@@ -100,7 +115,41 @@ def authenticate(authorization_header: str | None, secret: str) -> AuthContext:
     sub = claims.get("sub")
     if not sub:
         raise SecurityError("token missing 'sub' claim")
-    return AuthContext(authenticated_user_id=sub, claims=claims)
+    return AuthContext(authenticated_user_id=sub, claims=claims, scopes=_parse_scopes(claims))
+
+
+def _parse_scopes(claims: dict) -> frozenset[str]:
+    """Read the ``scope`` claim: a space-delimited string (RFC 8693) or a list.
+
+    A missing claim grants nothing. A malformed one rejects the token rather
+    than guessing at what it meant.
+    """
+    raw = claims.get("scope")
+    if raw is None:
+        return frozenset()
+    if isinstance(raw, str):
+        return frozenset(raw.split())
+    if isinstance(raw, list) and all(isinstance(s, str) for s in raw):
+        return frozenset(raw)
+    raise SecurityError("invalid token: malformed 'scope' claim")
+
+
+def authorize_tool(
+    auth: AuthContext, tool: str, scope_map: dict[str, tuple[str, ...]] = TOOL_SCOPES
+) -> None:
+    """Allow ``tool`` only if a scope granted to the session maps to it.
+
+    Deny by default: a tool absent from ``scope_map`` is refused for every
+    token. The model cannot widen this; scopes come only from the verified JWT.
+    """
+    if any(tool in scope_map.get(s, ()) for s in auth.scopes):
+        return
+    needed = sorted(s for s, tools in scope_map.items() if tool in tools)
+    raise SecurityError(
+        f"scope denied: tool '{tool}' requires "
+        f"{' or '.join(needed) if needed else 'a scope mapping (none configured)'}"
+        f"; token grants {sorted(auth.scopes) or 'no scopes'}"
+    )
 
 
 def enforce_user_id(auth: AuthContext, requested_user_id: str | None) -> str:
@@ -306,6 +355,8 @@ __all__ = [
     "ALLOWED_DOMAINS",
     "issue_token",
     "authenticate",
+    "authorize_tool",
+    "TOOL_SCOPES",
     "enforce_user_id",
     "validate_url",
     "redact",

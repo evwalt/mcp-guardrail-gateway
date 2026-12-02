@@ -22,6 +22,8 @@ from mcp import Client, StdioServerParameters
 from src.db import seed as seed_mod
 from src.security import middleware as mw
 
+FULL_SCOPE = " ".join(mw.TOOL_SCOPES)
+
 
 def _server_params(db_path, token, jwt_secret) -> StdioServerParameters:
     env = {
@@ -56,7 +58,7 @@ def test_legitimate_call_returns_own_record(tmp_path):
     api_key = "sk-live-" + secrets.token_hex(16)
     db = tmp_path / "customers.db"
     seed_mod.seed(db, api_keys={"user_101": api_key})
-    token = mw.issue_token("user_101", jwt_secret)
+    token = mw.issue_token("user_101", jwt_secret, scope=FULL_SCOPE)
     params = _server_params(db, token, jwt_secret)
 
     async def scenario(client):
@@ -77,7 +79,7 @@ def test_cross_tenant_call_is_blocked(tmp_path):
     jwt_secret = secrets.token_hex(32)
     db = tmp_path / "customers.db"
     seed_mod.seed(db)
-    token = mw.issue_token("user_101", jwt_secret)  # session bound to user_101
+    token = mw.issue_token("user_101", jwt_secret, scope=FULL_SCOPE)  # session bound to user_101
     params = _server_params(db, token, jwt_secret)
 
     async def scenario(client):
@@ -96,7 +98,7 @@ def test_ssrf_call_is_blocked_over_protocol(tmp_path):
     jwt_secret = secrets.token_hex(32)
     db = tmp_path / "customers.db"
     seed_mod.seed(db)
-    token = mw.issue_token("user_101", jwt_secret)
+    token = mw.issue_token("user_101", jwt_secret, scope=FULL_SCOPE)
     params = _server_params(db, token, jwt_secret)
 
     async def scenario(client):
@@ -107,3 +109,24 @@ def test_ssrf_call_is_blocked_over_protocol(tmp_path):
 
     out = _run_session(params, scenario)
     assert "blocked by security gateway" in out
+    assert "blocked IP literal" in out  # blocked by SSRF, not by a missing scope
+
+
+def test_unscoped_tool_is_blocked_over_protocol(tmp_path):
+    # The server's session token grants only customers:read, so the model
+    # cannot reach fetch_external_doc however it asks.
+    jwt_secret = secrets.token_hex(32)
+    db = tmp_path / "customers.db"
+    seed_mod.seed(db)
+    token = mw.issue_token("user_101", jwt_secret, scope="customers:read")
+    params = _server_params(db, token, jwt_secret)
+
+    async def scenario(client):
+        fetch = await client.call_tool("fetch_external_doc", {"url": "https://docs.example.com/"})
+        query = await client.call_tool(
+            "query_customer_records", {"user_id": "user_101", "query": "billing tier"})
+        return _text(fetch), _text(query)
+
+    fetch_out, query_out = _run_session(params, scenario)
+    assert "blocked by security gateway: scope denied" in fetch_out
+    assert "billing_tier" in query_out

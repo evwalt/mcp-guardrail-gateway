@@ -11,6 +11,7 @@ from scripts.audit_summary import summarize
 from src.agent.agent_runner import MockLLM, run_agent
 from src.gateway.secure_gateway import SecureGateway, ToolCall
 from src.security import audit
+from src.security import middleware as mw
 from tests.red_team.test_exploits import _fake_resolver, make_gateway
 
 SECRET = "sk-live-" + "0123456789abcdef" * 2  # built at runtime, not a literal
@@ -116,3 +117,18 @@ def test_summary_counts_blocks_by_control(audit_log, auth_user_101, db_path):
     assert "skipped 1 unparseable line(s)" in out
     rows = {line.split()[0]: line.split()[1] for line in out.splitlines()[4:]}
     assert rows == {"ssrf": "2", "session-binding": "1"}
+
+
+def test_scope_denial_is_logged(audit_log, jwt_secret):
+    token = mw.issue_token("user_101", jwt_secret, scope="customers:read")
+    auth = mw.authenticate(f"Bearer {token}", jwt_secret)
+    gw = SecureGateway(auth=auth, url_resolver=_fake_resolver,
+                       tool_overrides={"fetch_external_doc": _leaky_fetch})
+    gw.call(ToolCall("fetch_external_doc", {"url": "https://docs.example.com/x"}))
+    text, entries = audit_log()
+    assert entries[0]["decision"] == "block"
+    assert entries[0]["control"] == "scope"
+    assert entries[0]["user_id"] == "user_101"
+    assert "docs:fetch" in entries[0]["reason"]
+    assert "control               blocks" in summarize(text.splitlines())
+    assert SECRET not in text

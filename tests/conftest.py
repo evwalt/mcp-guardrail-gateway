@@ -13,6 +13,8 @@ import pytest
 from src.db import seed as seed_mod
 from src.security import middleware as mw
 
+FULL_SCOPE = " ".join(mw.TOOL_SCOPES)
+
 
 @pytest.fixture
 def jwt_secret() -> str:
@@ -34,7 +36,9 @@ def db_path(tmp_path, api_keys):
 
 @pytest.fixture
 def token_user_101(jwt_secret) -> str:
-    return mw.issue_token("user_101", jwt_secret)
+    # Every scope, so tests exercise the other controls; TestScopeEscalation
+    # mints narrower tokens.
+    return mw.issue_token("user_101", jwt_secret, scope=FULL_SCOPE)
 
 
 @pytest.fixture

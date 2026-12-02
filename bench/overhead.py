@@ -48,7 +48,7 @@ def stub_fetch(url, **kw):
 
 def main() -> None:
     secret = secrets.token_hex(32)
-    token = mw.issue_token("user_101", secret)
+    token = mw.issue_token("user_101", secret, scope=" ".join(mw.TOOL_SCOPES))
     db = pathlib.Path(tempfile.mkdtemp()) / "customers.db"
     ids = ("user_101", "user_102", "admin_001")
     seed_mod.seed(db, api_keys={u: "sk-live-" + secrets.token_hex(16) for u in ids})

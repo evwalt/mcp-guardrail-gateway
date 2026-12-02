@@ -14,6 +14,9 @@ can influence):
                            session identity that all tool calls are bound to.
 * ``GATEWAY_JWT_SECRET`` - the HS256 signing secret.
 * ``GATEWAY_DB``         - optional path to the SQLite store.
+* ``GATEWAY_TOOL_SCOPES`` - optional JSON object mapping each scope to the
+                           tools it allows, replacing ``TOOL_SCOPES``. Tools
+                           that no granted scope maps to are denied.
 * ``GATEWAY_AUDIT_LOG``  - optional audit log sink: ``stderr`` (default) or a
                            file path. Never stdout, which carries the protocol.
 
@@ -23,6 +26,7 @@ Run:  ``GATEWAY_JWT=... GATEWAY_JWT_SECRET=... python -m src.mcp_server.server``
 from __future__ import annotations
 
 import functools
+import json
 import os
 
 from mcp.server.mcpserver import MCPServer
@@ -50,7 +54,25 @@ def build_gateway() -> SecureGateway:
         overrides["query_customer_records"] = functools.partial(
             customer_tools.query_customer_records, db_path=db_path
         )
-    return SecureGateway(auth=auth, secure_mode=True, tool_overrides=overrides)
+    return SecureGateway(auth=auth, secure_mode=True, tool_overrides=overrides,
+                         tool_scopes=_tool_scopes_from_env())
+
+
+def _tool_scopes_from_env() -> dict[str, tuple[str, ...]] | None:
+    raw = os.environ.get("GATEWAY_TOOL_SCOPES")
+    if not raw:
+        return None
+    # Fail at startup on a bad mapping rather than run with a policy nobody wrote.
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"GATEWAY_TOOL_SCOPES is not valid JSON: {exc}") from exc
+    if not isinstance(parsed, dict) or not all(
+        isinstance(tools, list) and all(isinstance(t, str) for t in tools)
+        for tools in parsed.values()
+    ):
+        raise RuntimeError('GATEWAY_TOOL_SCOPES must look like {"scope": ["tool", ...]}')
+    return {scope: tuple(tools) for scope, tools in parsed.items()}
 
 
 # Built once at process start; the identity is fixed for the session's lifetime.

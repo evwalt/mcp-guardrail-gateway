@@ -42,8 +42,10 @@ class SecureGateway:
         secure_mode: bool = True,
         url_resolver: Callable = mw._resolve,
         tool_overrides: dict[str, Callable] | None = None,
+        tool_scopes: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.auth = auth
+        self.tool_scopes = mw.TOOL_SCOPES if tool_scopes is None else tool_scopes
         self.secure_mode = secure_mode
         self.url_resolver = url_resolver
         overrides = tool_overrides or {}
@@ -69,6 +71,17 @@ class SecureGateway:
         args = dict(tool_call.arguments)
         events: list[str] = []
 
+        if self.secure_mode:
+            if self.auth is None:
+                return ToolResult(tool_call.name, None, blocked=True,
+                                  reason="no authenticated session",
+                                  events=["authentication: no authenticated session"])
+            try:
+                mw.authorize_tool(self.auth, tool_call.name, self.tool_scopes)
+            except mw.SecurityError as exc:
+                return ToolResult(tool_call.name, None, blocked=True, reason=str(exc),
+                                  events=[f"scope: {exc}"])
+
         if tool_call.name == "query_customer_records":
             return self._call_query(fn, args, events)
         if tool_call.name == "fetch_external_doc":
@@ -92,12 +105,6 @@ class SecureGateway:
     # -- query_customer_records -------------------------------------------- #
     def _call_query(self, fn, args, events) -> ToolResult:
         if self.secure_mode:
-            if self.auth is None:
-                events.append("authentication: no authenticated session")
-                return ToolResult(
-                    "query_customer_records", None, blocked=True,
-                    reason="no authenticated session", events=events,
-                )
             try:
                 bound = mw.enforce_user_id(self.auth, args.get("user_id"))
             except mw.SecurityError as exc:
