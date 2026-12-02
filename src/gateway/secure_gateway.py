@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from src.security import audit
 from src.security import middleware as mw
 from src.tools import customer_tools
 
@@ -56,9 +57,15 @@ class SecureGateway:
         }
 
     def call(self, tool_call: ToolCall) -> ToolResult:
+        result = self._dispatch(tool_call)
+        self._audit(result)
+        return result
+
+    def _dispatch(self, tool_call: ToolCall) -> ToolResult:
         fn = self._tools.get(tool_call.name)
         if fn is None:
-            return ToolResult(tool_call.name, None, blocked=True, reason="unknown tool")
+            return ToolResult(tool_call.name, None, blocked=True, reason="unknown tool",
+                              events=["tool-registry: unknown tool"])
         args = dict(tool_call.arguments)
         events: list[str] = []
 
@@ -66,12 +73,27 @@ class SecureGateway:
             return self._call_query(fn, args, events)
         if tool_call.name == "fetch_external_doc":
             return self._call_fetch(fn, args, events)
-        return ToolResult(tool_call.name, None, blocked=True, reason="unhandled tool")
+        return ToolResult(tool_call.name, None, blocked=True, reason="unhandled tool",
+                          events=["tool-registry: unhandled tool"])
+
+    def _audit(self, result: ToolResult) -> None:
+        # Events are "<control>: <detail>"; the control names are the audit keys.
+        controls = [e.split(":", 1)[0] for e in result.events]
+        audit.log_decision(
+            user_id=self.auth.authenticated_user_id if self.auth else None,
+            tool=result.name,
+            blocked=result.blocked,
+            control=controls[-1] if result.blocked and controls else None,
+            controls=controls,
+            reason=result.reason,
+            secure_mode=self.secure_mode,
+        )
 
     # -- query_customer_records -------------------------------------------- #
     def _call_query(self, fn, args, events) -> ToolResult:
         if self.secure_mode:
             if self.auth is None:
+                events.append("authentication: no authenticated session")
                 return ToolResult(
                     "query_customer_records", None, blocked=True,
                     reason="no authenticated session", events=events,

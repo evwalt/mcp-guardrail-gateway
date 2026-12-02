@@ -1,13 +1,16 @@
 """Measure the gateway's own per-call overhead (secure_mode on vs. off).
 
 Tools are real (SQLite query) or stubbed (fetch), and DNS is stubbed, so this
-isolates the cost of the security controls, not network latency.
+isolates the cost of the security controls, not network latency. The audit
+log goes to /dev/null unless GATEWAY_AUDIT_LOG is set, so its JSON formatting
+is measured but terminal or disk I/O is not.
 
     python bench/overhead.py
 """
 
 from __future__ import annotations
 
+import os
 import pathlib
 import secrets
 import statistics
@@ -16,6 +19,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+os.environ.setdefault("GATEWAY_AUDIT_LOG", os.devnull)
 
 from src.db import seed as seed_mod  # noqa: E402
 from src.gateway.secure_gateway import SecureGateway, ToolCall  # noqa: E402

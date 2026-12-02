@@ -14,6 +14,8 @@ can influence):
                            session identity that all tool calls are bound to.
 * ``GATEWAY_JWT_SECRET`` - the HS256 signing secret.
 * ``GATEWAY_DB``         - optional path to the SQLite store.
+* ``GATEWAY_AUDIT_LOG``  - optional audit log sink: ``stderr`` (default) or a
+                           file path. Never stdout, which carries the protocol.
 
 Run:  ``GATEWAY_JWT=... GATEWAY_JWT_SECRET=... python -m src.mcp_server.server``
 """

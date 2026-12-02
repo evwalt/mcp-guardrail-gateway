@@ -77,13 +77,33 @@ with a real MCP client over stdio, asserting a legitimate `user_101` call
 succeeds (boundary-tagged, secret redacted) while a `user_102` call from the
 same session is blocked by session binding.
 
+## Audit log
+
+Every `SecureGateway.call` writes one JSON line through stdlib `logging`
+(`src/security/audit.py`):
+
+```json
+{"ts":"2026-12-02T02:57:36.121+00:00","user_id":"user_101","tool":"fetch_external_doc","decision":"block","control":"ssrf","controls":["ssrf"],"reason":"blocked IP literal: 169.254.169.254","secure_mode":true}
+```
+
+`user_id` is the identity bound from the verified JWT, not the id the model
+asked for. `control` is the control that blocked the call; `controls` lists
+every control that fired, including ones that only modified an allowed call
+(`redaction`). Tool arguments and output are never logged, and reasons are run
+through `redact()`, so a secret-shaped value cannot reach the log.
+
+`GATEWAY_AUDIT_LOG` picks the sink: unset or `stderr` (the default, since stdout
+carries the MCP stdio protocol), or a file path to append to.
+`python scripts/audit_summary.py audit.jsonl` prints allow/block totals and
+blocks by control, with the top users for each.
+
 ## Run the red-team comparison in 30 seconds
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 python -m src.db.seed          # creates data/customers.db
-pytest -v                      # 66 tests: exploit-succeeds + blocked, per vector
+pytest -v                      # 72 tests: exploit-succeeds + blocked, per vector
 ```
 
 Every vector is proven **twice**: once with `secure_mode=False` asserting the
@@ -122,6 +142,13 @@ On a 2017 dual-core Intel i5 laptop the controls add about 30-40 us (p50) per ca
 under 0.1 ms at p95; JWT verification (about 80 us) runs once per session. Real
 DNS resolution for the SSRF check adds network time, which the fetch itself
 would pay anyway.
+
+The audit line is written in both modes, so the off/on difference does not
+include it. The benchmark sends it to `/dev/null`; on the same laptop it took
+the stubbed fetch with `secure_mode` off from about 2 us to about 37 us (p50),
+and the secure fetch from about 43 us to about 93 us. That is stdlib `logging`
+plus `json.dumps` per decision, which is small next to a real SQLite query
+(about 400 us) or any network fetch.
 
 ## Architectural findings
 
