@@ -171,6 +171,10 @@ def enforce_user_id(auth: AuthContext, requested_user_id: str | None) -> str:
 # Control 2: SSRF defense & domain allowlist
 # --------------------------------------------------------------------------- #
 
+# Block the entire IETF protocol assignments block, including its globally
+# reachable anycast addresses, regardless of the ipaddress version.
+_IETF_PROTOCOL_ASSIGNMENTS = ipaddress.IPv4Network("192.0.0.0/24")
+
 
 def _ip_is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     # Unwrap IPv6 forms that embed an IPv4 address, so an attacker cannot smuggle
@@ -184,7 +188,8 @@ def _ip_is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         elif ip.teredo is not None:
             ip = ip.teredo[1]
     return (
-        ip.is_private
+        ip in _IETF_PROTOCOL_ASSIGNMENTS
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local  # covers 169.254.0.0/16 incl. 169.254.169.254
         or ip.is_reserved

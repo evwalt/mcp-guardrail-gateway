@@ -16,6 +16,7 @@ from __future__ import annotations
 import ipaddress
 
 import httpx
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -54,10 +55,14 @@ internal_v6 = st.one_of(
 )
 internal_ip = st.one_of(internal_v4, internal_v6)
 
-# Public unicast space: any global IPv4 address, plus real IPv6 provider
-# blocks (unassigned and deprecated v6 space is blocked on purpose).
+_PROTOCOL_ASSIGNMENTS_V4 = ipaddress.IPv4Network("192.0.0.0/24")
+
+# Public unicast space: global IPv4 outside the protocol assignments block,
+# plus real IPv6 provider blocks.
 public_ip = st.one_of(
-    st.ip_addresses(v=4).filter(lambda ip: ip.is_global and not ip.is_multicast),
+    st.ip_addresses(v=4).filter(
+        lambda ip: ip.is_global and not ip.is_multicast and ip not in _PROTOCOL_ASSIGNMENTS_V4
+    ),
     st.sampled_from(["2606:4700::/32", "2001:4860::/32", "2a00:1450::/32"]).flatmap(_addr_in),
 )
 
@@ -153,6 +158,12 @@ def test_allowlisted_host_resolving_to_internal_ip_is_rejected(sub, domain, targ
     host = ".".join([*sub, domain])
     url = data.draw(urls(st.just(host)))
     assert _rejected(url, _resolver_to(target)), (url, str(target))
+
+
+@pytest.mark.parametrize("target", ["192.0.0.9", "192.0.0.10"])
+def test_allowlisted_host_resolving_to_protocol_anycast_is_rejected(target):
+    with pytest.raises(mw.SecurityError, match="resolves to blocked address"):
+        mw.validate_url("http://example.com/", resolver=_resolver_to(ipaddress.ip_address(target)))
 
 
 @settings(max_examples=300)
