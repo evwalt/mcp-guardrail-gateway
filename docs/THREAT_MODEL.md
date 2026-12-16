@@ -1,4 +1,4 @@
-# Threat Model: MCP Guardrail Gateway
+# Threat model: MCP Guardrail Gateway
 
 STRIDE threat model for an LLM agent that answers customer-support questions by
 calling two tools (`query_customer_records`, `fetch_external_doc`) against a

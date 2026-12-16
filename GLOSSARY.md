@@ -32,7 +32,7 @@ cross-tenant leak happens; "cross-tenant" names the impact.
 *In this repo:* a `user_101` session tricked into reading `admin_001` is a
 cross-tenant read. Session binding blocks it.
 
-### SSRF (Server-Side Request Forgery)
+### SSRF (server-side request forgery)
 You have a tool that fetches a URL on the server's behalf (`fetch_external_doc`).
 An attacker supplies a URL that points not at the public internet but at
 **internal infrastructure the server can reach and the attacker cannot**. The
@@ -59,7 +59,7 @@ fooled into trying them.
 
 ## Data and credential terms
 
-### PII (Personally Identifiable Information)
+### PII (personally identifiable information)
 Data that identifies a person: Social Security number, email, and so on. It must
 not leak into the model's context or a user-facing reply.
 
@@ -107,12 +107,12 @@ credentials.
 
 ## Tooling and process terms
 
-### SAST (Static Application Security Testing) — Semgrep
+### SAST (static application security testing) — Semgrep
 A tool that reads your **source code without running it** and flags risky
 patterns. "Static" means it analyzes the code as text. Semgrep in CI runs the
 `p/python`, `p/owasp-top-ten`, and `p/secrets` rule packs.
 
-### SCA (Software Composition Analysis) — pip-audit
+### SCA (software composition analysis) — pip-audit
 Checks your **dependencies** (the packages you install) against databases of
 known vulnerabilities. SAST looks at your code; SCA looks at other people's code
 that you depend on.
