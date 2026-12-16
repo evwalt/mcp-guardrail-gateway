@@ -117,6 +117,28 @@ def test_gates(tmp_path, capsys):
     assert sr.main(args + ["--gate", "none"]) == 0
 
 
+def test_correctness_gate_fails_without_evidence(tmp_path, capsys):
+    # Regression: a probe run where every call was blocked, or an audit log with no usable rows,
+    # used to show "no data" and pass the correctness gate.
+    log = tmp_path / "audit.jsonl"
+    log.write_text("not json\n")
+    probes = tmp_path / "probes.json"
+    probes.write_text(json.dumps({"date": "x", "calls": 5, "allowed": 0, "leaks": 0,
+                                  "cross_tenant_reads": 0}))
+    assert sr.main([str(log), "--probes", str(probes), "--now", NOW.isoformat(),
+                    "--gate", "correctness"]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL (correctness gate): enforcement, no-leaks, no-cross-tenant" in out
+    assert "NO EVIDENCE" in out
+
+    # An input that was not given at all is still only reported, not failed.
+    assert sr.main(["--probes", str(probes), "--gate", "none"]) == 0
+    capsys.readouterr()
+    probes.write_text(json.dumps({"date": "x", "calls": 5, "allowed": 4, "leaks": 0,
+                                  "cross_tenant_reads": 0}))
+    assert sr.main(["--probes", str(probes), "--gate", "correctness"]) == 0
+
+
 @pytest.fixture
 def audit_sink(tmp_path):
     path = tmp_path / "audit.jsonl"

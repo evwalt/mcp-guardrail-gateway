@@ -115,7 +115,7 @@ blocks by control, with the top users for each.
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 python -m src.db.seed          # creates data/customers.db
-pytest -v                      # 94 tests, incl. exploit-succeeds + blocked per vector
+pytest -v                      # 95 tests, incl. exploit-succeeds + blocked per vector
 ```
 
 Every vector is proven **twice**: once with `secure_mode=False` asserting the

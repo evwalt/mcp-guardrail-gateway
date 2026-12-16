@@ -55,6 +55,9 @@ class Result:
     good: int | None = None  # None: no data
     total: int | None = None
     note: str = ""
+    # False for an SLI whose input was not given at all. An input that was given but held no
+    # usable evidence (an empty audit log, a probe run with nothing allowed) stays True.
+    supplied: bool = True
 
     @property
     def sli(self) -> float | None:
@@ -159,6 +162,8 @@ def render(results: list[Result], header: str) -> str:
            f"{'left':>11}  status"]
     for r in results:
         status = {None: "no data", True: "met", False: "MISSED"}[r.met]
+        if r.met is None and r.supplied and r.slo.correctness:
+            status = "NO EVIDENCE"
         used = r.budget_used
         left = None if used is None else max(0.0, 1 - used)
         counts = "-" if r.total is None else f"{r.good}/{r.total}"
@@ -171,8 +176,11 @@ def render(results: list[Result], header: str) -> str:
 def gate_failures(results: list[Result], gate: str) -> list[str]:
     if gate == "none":
         return []
+    # A correctness SLO fails on a miss, and also when its input was given but had nothing to
+    # judge: zero allowed responses cannot show that nothing leaked.
     return [r.slo.key for r in results
-            if r.met is False and (gate == "all" or r.slo.correctness)]
+            if (r.met is False and (gate == "all" or r.slo.correctness))
+            or (r.met is None and r.supplied and r.slo.correctness)]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -216,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
 
     found = {r.slo.key: r for rs in by_source.values() for r in rs}
     # SLIs with no input still appear as "no data", so a missing input is visible.
-    results = [found.get(s.key, Result(s)) for s in SLOS]
+    results = [found.get(s.key, Result(s, supplied=False)) for s in SLOS]
 
     print(render(results, header))
     failed = gate_failures(results, opts.gate)

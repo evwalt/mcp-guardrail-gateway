@@ -52,8 +52,9 @@ Why these numbers:
 
 - **500 us decision latency at 99%** is about 4x the measured p99 (127 us), so
   normal variance on the reference laptop does not spend the budget but a
-  control that starts doing I/O (a real DNS lookup in the wrong place, a
-  synchronous log flush) does. Tool time is excluded: the gateway cannot make
+  control that starts doing I/O (a real DNS lookup in the wrong place, or a
+  call out to a remote policy service) does. The audit write happens after the
+  timer stops, so its cost is not in this SLI. Tool time is excluded: the gateway cannot make
   SQLite or a remote server faster, and a fetch SLO would be an SLO on the
   internet.
 - **99.9% call success** counts a raising tool (missing DB, upstream timeout)
@@ -84,7 +85,9 @@ which shows the oracle detects them rather than passing vacuously.
 ## Error-budget policy
 
 - **Correctness (`enforcement`, `no-leaks`, `no-cross-tenant`)**: any miss
-  blocks the merge (CI gate) or, in production, freezes releases. The fix is
+  fails the CI build or, in production, freezes releases. So does an input
+  with nothing to judge (a probe run with no allowed responses, or an audit
+  log with no usable lines), since zero observations cannot show zero leaks. The fix is
   a revert or a patch plus a red-team regression test in
   `tests/red_team/test_exploits.py`, and the freeze lifts when the probe run
   is clean again.
