@@ -49,7 +49,8 @@ def test_one_line_per_decision_with_fields(audit_log, auth_user_101, db_path):
     assert len(entries) == 4
     for e in entries:
         assert set(e) == {"ts", "user_id", "tool", "decision", "control", "controls",
-                          "reason", "secure_mode"}
+                          "reason", "secure_mode", "duration_us", "tool_us"}
+        assert e["duration_us"] > 0
         datetime.fromisoformat(e["ts"])
         assert e["user_id"] == "user_101"  # bound identity, never the requested id
         assert e["secure_mode"] is True
@@ -62,6 +63,24 @@ def test_one_line_per_decision_with_fields(audit_log, auth_user_101, db_path):
     assert (ssrf["tool"], ssrf["decision"], ssrf["control"]) == (
         "fetch_external_doc", "block", "ssrf")
     assert (unknown["tool"], unknown["control"]) == ("drop_tables", "tool-registry")
+    # Only the allowed call ran its tool; blocks are decided before it.
+    assert 0 < allow["tool_us"] <= allow["duration_us"]
+    assert bola["tool_us"] is None and ssrf["tool_us"] is None
+
+
+def test_raising_tool_is_logged_as_error(audit_log, auth_user_101):
+    def broken_fetch(url, **kw):
+        raise ConnectionError("upstream timed out")
+
+    gw = SecureGateway(auth=auth_user_101, url_resolver=_fake_resolver,
+                       tool_overrides={"fetch_external_doc": broken_fetch})
+    with pytest.raises(ConnectionError):
+        gw.call(ToolCall("fetch_external_doc", {"url": "https://docs.example.com/x"}))
+    text, entries = audit_log()
+    assert entries[0]["decision"] == "error"
+    assert entries[0]["reason"] == "ConnectionError: upstream timed out"
+    assert entries[0]["tool_us"] is not None
+    assert "1 error" in summarize(text.splitlines())
 
 
 def test_redacted_output_never_reaches_log(audit_log, auth_user_101):

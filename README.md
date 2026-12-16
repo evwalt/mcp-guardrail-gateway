@@ -92,11 +92,13 @@ Every `SecureGateway.call` writes one JSON line through stdlib `logging`
 (`src/security/audit.py`):
 
 ```json
-{"ts":"2026-12-02T02:57:36.121+00:00","user_id":"user_101","tool":"fetch_external_doc","decision":"block","control":"ssrf","controls":["ssrf"],"reason":"blocked IP literal: 169.254.169.254","secure_mode":true}
+{"ts":"2026-12-02T03:31:17.914+00:00","user_id":"user_102","tool":"fetch_external_doc","decision":"block","control":"ssrf","controls":["ssrf"],"reason":"blocked IP literal: 169.254.169.254","secure_mode":true,"duration_us":41.1,"tool_us":null}
 ```
 
 `user_id` is the identity bound from the verified JWT, not the id the model
-asked for. `control` is the control that blocked the call; `controls` lists
+asked for. `decision` is `allow`, `block`, or `error` when the tool raised.
+`duration_us` is the whole call and `tool_us` the tool alone (null when a
+block stopped it first). `control` is the control that blocked the call; `controls` lists
 every control that fired, including ones that only modified an allowed call
 (`redaction`). Control names are `authentication`, `scope`,
 `session-binding`, `ssrf`, `redaction` and `tool-registry`. Tool arguments and output are never logged, and reasons are run
@@ -113,7 +115,7 @@ blocks by control, with the top users for each.
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 python -m src.db.seed          # creates data/customers.db
-pytest -v                      # 81 tests: exploit-succeeds + blocked, per vector
+pytest -v                      # 94 tests, incl. exploit-succeeds + blocked per vector
 ```
 
 Every vector is proven **twice**: once with `secure_mode=False` asserting the
@@ -142,12 +144,14 @@ Gitleaks stays clean.
 ## CI (`.github/workflows/security-ci.yml`)
 
 On every push and PR: `pytest` (red-team suite as a mandatory merge gate),
+an SLO check (correctness SLOs gated, latency reported, see below),
 **Semgrep** (`p/python`, `p/owasp-top-ten`, `p/secrets`), **Gitleaks**, and
 **pip-audit**.
 
 ## Performance
 
-`python bench/overhead.py` measures the gateway's own cost per tool call, with
+`python bench/overhead.py` (`--json PATH` to save p50/p95/p99 for
+`scripts/slo_report.py`) measures the gateway's own cost per tool call, with
 `secure_mode` off vs. on (real SQLite query, stubbed fetch and DNS, 5,000 runs).
 On a 2017 dual-core Intel i5 laptop the controls add about 40-60 us (p50) per
 call; JWT verification (about 85 us) runs once per session. Real DNS resolution
@@ -163,6 +167,20 @@ microseconds each. p50, same laptop, runs vary by roughly 10-20%:
 |----------|-----------------------------|-------|
 | query own record, off / on | 325 / 350 | 395 / 430 |
 | fetch allowlisted URL, off / on | 2 / 40 | 37 / 96 |
+
+## Service levels
+
+`docs/SLO.md` defines SLIs, SLOs and error budgets for the gateway, set from
+measured baselines on the laptop above: 99% of decisions under 500 us of
+gateway time (measured p99: 127 us), 99.9% of calls ending in allow or block
+rather than an error, and zero leaks, cross-tenant reads, or decisions with
+controls off. It also sets the error-budget policy.
+`scripts/slo_workload.py` drives a scripted mix of legitimate and attack calls,
+writes the audit log, and checks every allowed response against the planted
+secrets; `scripts/slo_report.py` reports each SLI, its target, and the error
+budget used over a window. CI gates on the correctness SLOs and reports
+latency without gating it, since shared-runner timing is too noisy for a
+tight latency gate.
 
 ## Architectural findings
 

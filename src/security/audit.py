@@ -1,8 +1,11 @@
 """Structured audit log: one JSON line per gateway allow/block decision.
 
 Each line records who (the identity the gateway bound from the verified JWT,
-never a model-supplied id), which tool, the decision, the control that decided
-a block, every control that fired, and the reason. Tool arguments and tool
+never a model-supplied id), which tool, the decision (``allow``, ``block``, or
+``error`` when the tool raised), the control that decided a block, every
+control that fired, the reason, and timing: ``duration_us`` for the whole call
+and ``tool_us`` for the tool alone (null when the tool never ran), so the
+gateway's own time is ``duration_us - (tool_us or 0)``. Tool arguments and tool
 output are never logged, and reasons pass through :func:`redact`, so secrets
 and redacted values cannot reach the log.
 
@@ -63,11 +66,13 @@ def log_decision(
     *,
     user_id: str | None,
     tool: str,
-    blocked: bool,
+    decision: str,
     control: str | None,
     controls: list[str],
     reason: str | None,
     secure_mode: bool,
+    duration_ns: int | None = None,
+    tool_ns: int | None = None,
 ) -> None:
     if _handler is None:
         configure_audit_log()
@@ -77,10 +82,13 @@ def log_decision(
         "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "user_id": user_id,
         "tool": tool,
-        "decision": "block" if blocked else "allow",
+        "decision": decision,
         "control": control,
         "controls": controls,
         "reason": reason,
         "secure_mode": secure_mode,
+        "duration_us": None if duration_ns is None else round(duration_ns / 1000, 1),
+        "tool_us": None if tool_ns is None else round(tool_ns / 1000, 1),
     }
-    logger.log(logging.WARNING if blocked else logging.INFO, "decision", extra={"audit": entry})
+    level = logging.INFO if decision == "allow" else logging.WARNING
+    logger.log(level, "decision", extra={"audit": entry})

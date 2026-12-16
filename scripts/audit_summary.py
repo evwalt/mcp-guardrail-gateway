@@ -34,6 +34,8 @@ def summarize(lines) -> str:
             users.setdefault(control, Counter())[str(entry.get("user_id"))] += 1
 
     out = [f"decisions: {decisions['allow']} allow, {decisions['block']} block"]
+    if decisions["error"]:
+        out[0] += f", {decisions['error']} error"
     if skipped:
         out.append(f"skipped {skipped} unparseable line(s)")
     if blocks:
