@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -49,7 +52,8 @@ def test_one_line_per_decision_with_fields(audit_log, auth_user_101, db_path):
     assert len(entries) == 4
     for e in entries:
         assert set(e) == {"ts", "user_id", "tool", "decision", "control", "controls",
-                          "reason", "secure_mode", "duration_us", "tool_us"}
+                          "reason", "secure_mode", "duration_us", "tool_us",
+                          "previous_hash", "hash"}
         assert e["duration_us"] > 0
         datetime.fromisoformat(e["ts"])
         assert e["user_id"] == "user_101"  # bound identity, never the requested id
@@ -151,3 +155,82 @@ def test_scope_denial_is_logged(audit_log, jwt_secret):
     assert "docs:fetch" in entries[0]["reason"]
     assert "control               blocks" in summarize(text.splitlines())
     assert SECRET not in text
+
+
+@pytest.fixture
+def chained_entries(audit_log, auth_user_101):
+    gw = SecureGateway(auth=auth_user_101)
+    for tool in ("first", "second", "third"):
+        gw.call(ToolCall(tool, {}))
+    return audit_log()[1]
+
+
+def test_valid_chain(chained_entries):
+    previous = audit.GENESIS
+    for entry in chained_entries:
+        assert entry["previous_hash"] == previous
+        previous = entry["hash"]
+    assert audit.verify_chain(map(json.dumps, chained_entries)) == previous
+
+
+def test_edited_field_detected(chained_entries):
+    chained_entries[1]["decision"] = "allow"
+    with pytest.raises(ValueError, match="line 2"):
+        audit.verify_chain(map(json.dumps, chained_entries))
+
+
+def test_deleted_middle_line_detected(chained_entries):
+    del chained_entries[1]
+    with pytest.raises(ValueError, match="line 2"):
+        audit.verify_chain(map(json.dumps, chained_entries))
+
+
+def test_reordered_lines_detected(chained_entries):
+    chained_entries[1], chained_entries[2] = chained_entries[2], chained_entries[1]
+    with pytest.raises(ValueError, match="line 2"):
+        audit.verify_chain(map(json.dumps, chained_entries))
+
+
+@pytest.mark.parametrize("malformed", ["not json", "[]", "{}", "null"])
+def test_malformed_line_detected(chained_entries, malformed):
+    with pytest.raises(ValueError, match="line 2"):
+        audit.verify_chain([json.dumps(chained_entries[0]), malformed])
+
+
+def test_truncation_requires_trusted_head(chained_entries):
+    head = chained_entries[-1]["hash"]
+    lines = list(map(json.dumps, chained_entries[:-1]))
+    assert audit.verify_chain(lines) == chained_entries[-2]["hash"]
+    with pytest.raises(ValueError, match="trusted checkpoint"):
+        audit.verify_chain(lines, head=head)
+
+
+def test_resume_and_reject_broken_file(audit_log, auth_user_101, tmp_path):
+    path = tmp_path / "audit.jsonl"
+    gw = SecureGateway(auth=auth_user_101)
+    gw.call(ToolCall("first", {}))
+    first = audit_log()[1][0]
+    audit.configure_audit_log(str(path))
+    gw.call(ToolCall("second", {}))
+    text, entries = audit_log()
+    assert entries[1]["previous_hash"] == first["hash"]
+    assert audit.verify_chain(text.splitlines()) == entries[1]["hash"]
+    audit.close_audit_log()
+    path.write_text(text.replace('"first"', '"edited"'), encoding="utf-8")
+    with pytest.raises(ValueError, match="line 1"):
+        audit.configure_audit_log(str(path))
+
+
+def test_verify_script(chained_entries, tmp_path):
+    path = tmp_path / "audit.jsonl"
+    path.write_text("\n".join(map(json.dumps, chained_entries)) + "\n", encoding="utf-8")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "verify_audit.py"
+    command = [sys.executable, str(script), str(path)]
+    head = chained_entries[-1]["hash"]
+    good = subprocess.run(command + ["--head", head], check=False, capture_output=True, text=True)
+    assert good.returncode == 0
+    assert good.stdout.strip() == f"ok: 3 entries, head {head}"
+    path.write_text(json.dumps(chained_entries[0]) + "\n", encoding="utf-8")
+    bad = subprocess.run(command + ["--head", head], check=False, capture_output=True, text=True)
+    assert bad.returncode == 1
+    assert "trusted checkpoint" in bad.stderr

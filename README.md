@@ -92,7 +92,7 @@ Every `SecureGateway.call` writes one JSON line through stdlib `logging`
 (`src/security/audit.py`):
 
 ```json
-{"ts":"2026-12-02T03:31:17.914+00:00","user_id":"user_102","tool":"fetch_external_doc","decision":"block","control":"ssrf","controls":["ssrf"],"reason":"blocked IP literal: 169.254.169.254","secure_mode":true,"duration_us":41.1,"tool_us":null}
+{"ts":"2026-12-02T03:31:17.914+00:00","user_id":"user_102","tool":"fetch_external_doc","decision":"block","control":"ssrf","controls":["ssrf"],"reason":"blocked IP literal: 169.254.169.254","secure_mode":true,"duration_us":41.1,"tool_us":null,"previous_hash":"0000000000000000000000000000000000000000000000000000000000000000","hash":"3bf2e09512b7d9f7ac4d17103b9200786e4f742c543167adfc53bb3bed5ba211"}
 ```
 
 `user_id` is the identity bound from the verified JWT, not the id the model
@@ -108,6 +108,10 @@ through `redact()`, so a secret-shaped value cannot reach the log.
 carries the MCP stdio protocol), or a file path to append to.
 `python scripts/audit_summary.py audit.jsonl` prints allow/block totals and
 blocks by control, with the top users for each.
+Each line links to the previous line's SHA-256 hash, so edits, deletions and
+reordering can be detected. Run `python scripts/verify_audit.py audit.jsonl`
+to verify the chain. Store a trusted head outside the log and pass
+`--head HASH` to detect truncation.
 
 ## Run the red-team comparison in 30 seconds
 
