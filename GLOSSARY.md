@@ -75,7 +75,7 @@ user.
 
 ### JWT (JSON Web Token)
 A signed token that proves who the caller is. The server verifies the signature
-with a shared secret, then trusts the claims inside (notably `sub`, the subject
+with a shared secret, and then trusts the claims inside (notably `sub`, the subject
 or user id). Because it is signed, the caller cannot tamper with it.
 
 *In this repo:* `authenticate()` verifies an HS256 JWT, pins the algorithm (to

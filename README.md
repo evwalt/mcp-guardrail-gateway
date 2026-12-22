@@ -8,6 +8,8 @@ The agent has two tools â€” `query_customer_records` and `fetch_external_doc` â€
 over a SQLite customer store. Five OWASP-LLM attack vectors are shown succeeding
 against the unguarded agent and then deterministically blocked by the gateway.
 
+For nontechnical audiences, read the [stakeholder briefing](docs/STAKEHOLDER_BRIEF.md).
+
 ## The problem
 
 An instruction like *"only access the current user's data"* or *"never reveal

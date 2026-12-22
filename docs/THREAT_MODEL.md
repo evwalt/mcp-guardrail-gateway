@@ -7,40 +7,52 @@ SQLite datastore and the public web.
 ## 1. System & data-flow diagram
 
 ```mermaid
-flowchart LR
-    subgraph untrusted["Untrusted zone"]
-        U["End user / attacker<br/>(chat input)"]
-        WEB["External web<br/>(fetched docs)"]
-        POISON["Poisoned DB field<br/>(user_102.notes)"]
-    end
+---
+config:
+  theme: base
+  themeVariables:
+    fontFamily: Arial, sans-serif
+    fontSize: 16px
+    lineColor: "#64748b"
+    edgeLabelBackground: "#f8fafc"
+  flowchart:
+    wrappingWidth: 340
+    nodeSpacing: 32
+    rankSpacing: 32
+    curve: linear
+---
+flowchart TB
+    U("End user / attacker<br/>Untrusted input")
+    LLM("LLM orchestrator<br/>Semi-trusted tool-calling agent<br/>May be steered by injection")
 
-    subgraph orchestrator["Semi-trusted: LLM Orchestrator"]
-        LLM["Tool-calling agent<br/>(may be injection-steered)"]
-    end
+    GW["<b>SecureGateway · Trusted controls</b><br/>src/gateway/secure_gateway.py<br/>src/security/middleware.py<br/><br/>Request: authenticated session, tool scopes,<br/>user ID binding, SSRF / DNS checks<br/>Response: secret / PII redaction,<br/>untrusted-data boundary tagging"]
 
-    subgraph trusted["Trusted: deterministic controls"]
-        MW["Security Middleware<br/>src/security/middleware.py"]
-        GW["SecureGateway<br/>src/gateway/secure_gateway.py"]
-    end
+    TOOLS["<b>Trusted tool execution</b><br/>src/tools/customer_tools.py<br/>query_customer_records<br/>fetch_external_doc"]
 
-    subgraph data["Trusted data plane"]
-        TOOLS["Tools<br/>src/tools/customer_tools.py"]
-        DB[("SQLite<br/>customers.db")]
-    end
+    DB[("SQLite · customers.db<br/>Untrusted content:<br/>poisoned user_102.notes")]
+    WEB("External web<br/>Untrusted documents")
+    AUDIT[("Hash-chained<br/>audit log")]
 
-    U -->|TB1| LLM
-    LLM -->|proposed tool call| GW
-    GW --> MW
-    MW -->|"authz + SSRF checks (TB2)"| TOOLS
-    TOOLS --> DB
-    TOOLS --> WEB
-    WEB -.poisoned content.-> POISON
-    TOOLS -->|raw output| MW
-    MW -->|"redact + boundary-tag (TB3)"| LLM
-    LLM -->|answer| U
+    U <-->|"TB1 · Chat input / answer"| LLM
+    LLM -->|"Proposed call"| GW
+    GW -->|"TB3 · Sanitized result<br/>or denial"| LLM
+    GW -->|"TB2 · Authorized call"| TOOLS
+    TOOLS -->|"Raw output"| GW
+    TOOLS <-->|"Query / rows"| DB
+    TOOLS <-->|"HTTP(S) / body"| WEB
+    GW -.->|"Allow / block / error"| AUDIT
 
-    classDef tb fill:#ffe0ec,stroke:#b00,stroke-width:2px,color:#111827;
-    class MW,GW tb;
+    classDef untrusted fill:#fff1f2,stroke:#be123c,color:#881337,stroke-width:1.5px
+    classDef model fill:#fef3c7,stroke:#b45309,color:#78350f,stroke-width:1.5px
+    classDef control fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+    classDef tool fill:#dbeafe,stroke:#2563eb,color:#1e3a8a,stroke-width:1.5px
+    classDef store fill:#f1f5f9,stroke:#64748b,color:#334155,stroke-width:1.5px
+    class U,WEB,DB untrusted
+    class LLM model
+    class GW control
+    class TOOLS tool
+    class AUDIT store
+
 ```
 
 **Trust boundaries**
