@@ -10,7 +10,7 @@ Approve a limited pilot of an independent security gateway for an AI assistant t
 
 An AI assistant can read a customer record and retrieve a public document to answer a question. An attacker could hide instructions in either source and persuade the assistant to look up another person's records or access an internal service. In an organization handling confidential information, that could expose protected records, disrupt services, or trigger an incident requiring investigation.
 
-A policy written into the assistant's instructions helps guide its behavior, but the gateway enforces that policy at the point where an action would occur. It checks the user's identity and permissions, restricts destinations, removes recognizable secrets from returned information, and logs security decisions for review.
+A policy written into the assistant's instructions helps guide its behavior, but the gateway enforces that policy at the point where an action would occur. The gateway checks the user's identity and permissions, restricts destinations, removes recognizable secrets from returned information, and logs security decisions for review.
 
 ## What the demonstration showed
 

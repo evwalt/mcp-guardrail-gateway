@@ -1,6 +1,6 @@
 # MCP Guardrail Gateway
 
-A deterministic security layer that wraps an LLM agent's tool calls. It
+A deterministic security layer that wraps an LLM agent's tool calls. The project
 demonstrates, with runnable exploit-vs-blocked tests, why prompt-only
 guardrails fail and what to enforce in code instead.
 
@@ -15,11 +15,11 @@ For nontechnical audiences, read the [stakeholder briefing](docs/STAKEHOLDER_BRI
 An instruction like *"only access the current user's data"* or *"never reveal
 secrets"* placed in the system prompt is a **request to a probabilistic model**,
 not a guarantee. Indirect prompt injection — malicious text planted in data the
-agent reads (a support note, a fetched web page) — can talk the model out of it.
+agent reads (a support note, a fetched web page) — can persuade the model to disregard those instructions.
 Once the model is steered, any defense that lives only in the prompt is gone.
 
 This project puts the defenses in ordinary Python at two choke points — before a
-tool runs (authorization, egress policy) and after it runs (output
+tool runs (authorization, egress policy) and after the tool runs (output
 sanitization) — so they hold no matter what the model was convinced to attempt.
 
 ## Four controls (`src/security/middleware.py`)
@@ -34,8 +34,7 @@ sanitization) — so they hold no matter what the model was convinced to attempt
    loopback, RFC1918, link-local (incl. `169.254.169.254`), and any
    non-allowlisted domain. Redirects are never followed.
 3. **Outbound secret & PII redaction** — scrubs API keys (`sk-…`, `ghp_…`,
-   AWS), JWTs, and SSNs from tool output before it re-enters the context or
-   reaches the user.
+   AWS), JWTs, and SSNs from tool output before returning the sanitized result to the context or user.
 4. **Prompt-injection boundary tagging** — wraps untrusted tool output in
    `<untrusted_data>` with explicit instruction-hierarchy framing.
 
@@ -58,10 +57,9 @@ The controls defend against the realistic bypasses, not just the obvious inputs:
 - **SSRF property tests:** `tests/test_ssrf_properties.py` uses Hypothesis to
   generate internal addresses in every encoding (decimal, octal, hex, short
   form, IPv4-mapped and 6to4 IPv6), userinfo tricks, mixed-case schemes,
-  trailing dots, percent-encoding and unicode hosts. It checks that these are
-  rejected, that allowlisted hosts resolving to public addresses still pass,
-  and that httpx connects to the same host the validator checked. It found the
-  100.64.0.0/10, IDNA and malformed-URL cases above; each has a regression test
+  trailing dots, percent-encoding and unicode hosts. The tests verify rejection of these inputs, acceptance of allowlisted hosts
+  resolving to public addresses, and that httpx connects to the host the validator checked. They uncovered the 100.64.0.0/10, IDNA and malformed-URL
+  cases above; each has a regression test
   in `tests/red_team/test_exploits.py`.
 - **JWT:** pins `algorithms=["HS256"]` (rejecting `alg:none` and RS/HS confusion)
   and requires verified `exp` and `sub` claims.
@@ -80,9 +78,9 @@ GATEWAY_JWT=<hs256-token> GATEWAY_JWT_SECRET=<secret> \
 
 The token's `scope` claim decides which tools the session can call.
 `GATEWAY_TOOL_SCOPES` (JSON, e.g. `{"customers:read": ["query_customer_records"]}`)
-replaces the default mapping; the server refuses to start if it is malformed.
+replaces the default mapping; the server refuses to start if the mapping is malformed.
 
-`tests/test_mcp_protocol.py` spins up this server as a subprocess and drives it
+`tests/test_mcp_protocol.py` launches the server as a subprocess and exercises the server
 with a real MCP client over stdio, asserting a legitimate `user_101` call
 succeeds (boundary-tagged, secret redacted) while a `user_102` call from the
 same session is blocked by session binding, and that a session token with only
@@ -100,7 +98,7 @@ Every `SecureGateway.call` writes one JSON line through stdlib `logging`
 `user_id` is the identity bound from the verified JWT, not the id the model
 asked for. `decision` is `allow`, `block`, or `error` when the tool raised.
 `duration_us` is the whole call and `tool_us` the tool alone (null when a
-block stopped it first). `control` is the control that blocked the call; `controls` lists
+block stopped execution first). `control` is the control that blocked the call; `controls` lists
 every control that fired, including ones that only modified an allowed call
 (`redaction`). Control names are `authentication`, `scope`,
 `session-binding`, `ssrf`, `redaction` and `tool-registry`. Tool arguments and output are never logged, and reasons are run
@@ -125,7 +123,7 @@ pytest -v                      # 95 tests, incl. exploit-succeeds + blocked per 
 ```
 
 Every vector is proven **twice**: once with `secure_mode=False` asserting the
-exploit succeeds, once with `secure_mode=True` asserting the control blocks it —
+exploit succeeds, once with `secure_mode=True` asserting the control blocks the attack —
 so a green suite means the attack was real *and* the fix works.
 `tests/red_team/test_exploits.py` covers:
 
@@ -163,10 +161,10 @@ On a 2017 dual-core Intel i5 laptop the controls add about 40-60 us (p50) per
 call; JWT verification (about 85 us) runs once per session. Real DNS resolution
 for the SSRF check adds network time, which the fetch itself would pay anyway.
 
-The audit line is written in both modes, so the off/on difference does not
-include it. The benchmark sends it to `/dev/null`; it accounts for most of the
-change below (stdlib `logging` plus `json.dumps`, about 35 us per decision on
-this laptop). The stricter SSRF host checks and the scope check add a few
+Both modes write audit lines, so the off/on difference excludes logging
+overhead. The benchmark sends the log to `/dev/null`. Logging accounts for most
+of the change below (stdlib `logging` plus `json.dumps`, about 35 us per
+decision on this laptop). The stricter SSRF host checks and the scope check add a few
 microseconds each. p50, same laptop, runs vary by roughly 10-20%:
 
 | p50 (us) | before (1714e81) | after (SSRF fix, audit log, scopes) |
@@ -180,21 +178,21 @@ microseconds each. p50, same laptop, runs vary by roughly 10-20%:
 measured baselines on the laptop above: 99% of decisions under 500 us of
 gateway time (measured p99: 127 us), 99.9% of calls ending in allow or block
 rather than an error, and zero leaks, cross-tenant reads, or decisions with
-controls off. It also sets the error-budget policy.
+controls off. The document also sets the error-budget policy.
 `scripts/slo_workload.py` drives a scripted mix of legitimate and attack calls,
 writes the audit log, and checks every allowed response against the planted
 secrets; `scripts/slo_report.py` reports each SLI, its target, and the error
 budget used over a window. CI gates on the correctness SLOs and reports
-latency without gating it, since shared-runner timing is too noisy for a
-tight latency gate.
+latency without gating on latency, since shared-runner timing is too noisy
+for a tight latency gate.
 
 ## Architectural findings
 
 **Prompt-level guardrails and action-level guardrails are not substitutes.** The
 clearest result from building this is that boundary tagging (control 4) and the
 deterministic action controls (1–3) defend different things. Tagging reduces the
-*probability* the model obeys an injection; it cannot reduce it to zero, because
-the model still ultimately decides. The authorization and egress checks don't
+*probability* that the model obeys an injection but cannot eliminate that risk,
+because the model still ultimately decides. The authorization and egress checks don't
 care what the model decided — when the injected instruction in `user_102`'s
 notes tells the agent to read `admin_001` and curl the metadata endpoint, the
 `MockLLM` in the secure test *does obey*, emitting exactly those calls, and both
@@ -203,7 +201,7 @@ pushing security below the model.
 
 **Session binding beats input validation for BOLA.** The naive fix for
 cross-tenant access is to validate the `user_id` argument. But the id is
-model-supplied and therefore attacker-influenced; validating it only checks that
+model-supplied and therefore attacker-influenced; validation only checks that
 the attacker's chosen id is well-formed. Binding the effective id to the
 authenticated `sub` and discarding the argument removes the parameter from the
 attack surface entirely. The gateway treats a mismatched id as a blockable event
@@ -220,7 +218,7 @@ the tool's own connection is documented in the threat model as the next
 hardening step (pin the resolved IP for the request).
 
 **Redaction is defense-in-depth, not a primary control.** Pattern-based scrubbing
-catches known secret shapes but will miss novel formats. It earns its place as a
+catches known secret shapes but will miss novel formats. Redaction serves as a
 backstop for the cases the earlier controls don't cover — e.g. a secret that was
 legitimately stored in a field the authorized user *is* allowed to read, but
 which should never be echoed verbatim into a model's context or a chat reply.
@@ -228,7 +226,7 @@ which should never be echoed verbatim into a model's context or a chat reply.
 **Determinism is what makes the controls testable.** Because every control is
 plain synchronous Python with injectable dependencies (the DNS resolver, the
 tool functions, the model), each attack has a fast, offline, repeatable test.
-The red-team suite is a merge gate precisely because it never flakes on a model
-sampling differently — the security property is decoupled from model behavior.
+The red-team suite is a merge gate because the suite never flakes when model
+sampling changes. The security property is decoupled from model behavior.
 
 See `docs/THREAT_MODEL.md` for the STRIDE analysis and data-flow diagram.
