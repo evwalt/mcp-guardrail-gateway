@@ -24,6 +24,18 @@ A policy written into the assistant's instructions helps guide its behavior, but
 
 The original four attack scenarios and the added tool-permission scenario are exercised against an unprotected and protected version of the same demonstration. The paired tests establish whether the control prevents the specific simulated attack.
 
+### Related OWASP risks
+
+The Open Worldwide Application Security Project (OWASP) publishes lists of the leading risks to AI agents and to applications built on large language models (LLMs). This project maps its scenarios to the closest risk on each 2026 list.
+
+| Simulated threat | [Top 10 for Agentic Applications](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/) | [Top 10 for LLM Applications](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/) |
+| --- | --- | --- |
+| Another customer's record | ASI03 Identity and Privilege Abuse | No direct match |
+| Instructions hidden in a document | ASI01 Agent Goal Hijack | LLM01 Prompt Injection |
+| Lookup targeting an internal service | ASI02 Tool Misuse and Exploitation | No direct match |
+| Secret returned by a tool | No direct match | LLM02 Sensitive Information Disclosure |
+| Tool outside the user's permissions | ASI03 Identity and Privilege Abuse | LLM03 Excessive Agency |
+
 ## Adoption and oversight
 
 A prompt-only approach is simpler to introduce but leaves enforcement dependent on the assistant's behavior. An independent gateway adds engineering and review work, while allowing application owners to retain approved AI functions under centrally defined permissions.

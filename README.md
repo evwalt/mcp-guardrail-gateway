@@ -5,8 +5,10 @@ demonstrates, with runnable exploit-vs-blocked tests, why prompt-only
 guardrails fail and what to enforce in code instead.
 
 The agent has two tools — `query_customer_records` and `fetch_external_doc` —
-over a SQLite customer store. Five OWASP-LLM attack vectors are shown succeeding
-against the unguarded agent and then deterministically blocked by the gateway.
+over a SQLite customer store. Four original attack scenarios, plus a
+tool-permission scenario, are shown succeeding against the unguarded agent and
+then deterministically blocked by the gateway. The [stakeholder briefing](docs/STAKEHOLDER_BRIEF.md#related-owasp-risks)
+maps each one to the related OWASP risk.
 
 For nontechnical audiences, read the [stakeholder briefing](docs/STAKEHOLDER_BRIEF.md).
 
